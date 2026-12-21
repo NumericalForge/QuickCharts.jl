@@ -75,6 +75,37 @@ outfile = joinpath("output", "chart.pdf")
 save(chart, outfile)
 @test isfile(outfile)
 
+vertical_auto_legend = Chart(legend=:outer_right)
+for i in 1:3
+    add_line(vertical_auto_legend, [0.0, 1.0], [i, i + 1.0]; label="Entry $i")
+end
+@test vertical_auto_legend.legend.ncols == 0
+@test QuickCharts._legend_ncols(vertical_auto_legend.legend, 3) == 1
+
+horizontal_auto_legend = Chart(legend=:outer_bottom)
+for i in 1:3
+    add_line(horizontal_auto_legend, [0.0, 1.0], [i, i + 1.0]; label="Entry $i")
+end
+@test horizontal_auto_legend.legend.ncols == 0
+@test QuickCharts._legend_ncols(horizontal_auto_legend.legend, 3) == 3
+
+explicit_legend_cols = Chart(legend=:outer_bottom, legend_cols=2)
+@test QuickCharts._legend_ncols(explicit_legend_cols.legend, 3) == 2
+@test_throws ArgumentError Chart(legend_cols=-1)
+
+@test QuickCharts._legend_cell(1, 5, 2, :row) == (1, 1)
+@test QuickCharts._legend_cell(2, 5, 2, :row) == (1, 2)
+@test QuickCharts._legend_cell(3, 5, 2, :row) == (2, 1)
+@test QuickCharts._legend_cell(1, 5, 2, :column) == (1, 1)
+@test QuickCharts._legend_cell(3, 5, 2, :column) == (3, 1)
+@test QuickCharts._legend_cell(4, 5, 2, :column) == (1, 2)
+@test QuickCharts._legend_cell(3, 4, 3, :column) == (1, 2)
+@test QuickCharts._legend_cell(4, 4, 3, :column) == (1, 3)
+
+column_order_legend = Chart(legend_cols=2, legend_order=:column)
+@test column_order_legend.legend.order == :column
+@test_throws ArgumentError Chart(legend_order=:diagonal)
+
 legend_width_chart = Chart(
     size=(8cm, 5cm),
     font="Times New Roman",
@@ -95,10 +126,41 @@ expected_legend_width = long_item_width + short_item_width + legend.col_sep + 2 
 old_global_width = 2 * long_item_width + legend.col_sep + 2 * legend.inner_pad
 @test isapprox(legend.width, expected_legend_width; atol=1.0e-6)
 @test legend.width < old_global_width
-_, row_heights, _, expected_legend_height = QuickCharts._legend_layout(legend, QuickCharts._chart_legend_plots(legend_width_chart), cc)
+layout = QuickCharts._legend_layout(legend, QuickCharts._chart_legend_plots(legend_width_chart), cc)
+row_heights = layout.row_heights
+expected_legend_height = layout.height
 old_global_height = length(row_heights) * maximum(row_heights) + (length(row_heights) - 1) * legend.row_sep + 2 * legend.inner_pad
 @test isapprox(legend.height, expected_legend_height; atol=1.0e-6)
 @test legend.height < old_global_height
+
+legend_cache_chart = Chart(
+    size=(8cm, 5cm),
+    font="NewComputerModern",
+    font_size=7.0,
+    legend_font_size=6.0,
+    legend=:bottom_right,
+)
+for i in 1:11
+    add_line(legend_cache_chart, [0.0, 1.0], [i, i + 1.0]; label="Legend entry $i")
+end
+
+QuickCharts.configure!(legend_cache_chart)
+cached_legend_height = legend_cache_chart.legend.height
+cached_legend_width = legend_cache_chart.legend.width
+@test legend_cache_chart.legend.frame.height == cached_legend_height
+@test legend_cache_chart.legend.frame.width == cached_legend_width
+
+for extension in ("pdf", "png", "svg")
+    legend_cache_outfile = joinpath("output", "chart-legend-cache.$extension")
+    save(legend_cache_chart, legend_cache_outfile)
+    @test isfile(legend_cache_outfile)
+    @test legend_cache_chart.legend.height == cached_legend_height
+    @test legend_cache_chart.legend.width == cached_legend_width
+    @test legend_cache_chart.legend.frame.height == cached_legend_height
+    @test legend_cache_chart.legend.frame.width == cached_legend_width
+    @test legend_cache_chart.legend.layout.height == cached_legend_height
+    @test legend_cache_chart.legend.layout.width == cached_legend_width
+end
 
 tag_chart = Chart(
     size=(12cm, 8cm),

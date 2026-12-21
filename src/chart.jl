@@ -9,7 +9,8 @@
         xlabel="`x`", ylabel="`y`",
         xticks=Float64[], yticks=Float64[],
         xtick_labels=String[], ytick_labels=String[],
-        legend=:top_right, legend_font_size=0, legend_background=nothing)
+        legend=:top_right, legend_cols=0, legend_order=:row,
+        legend_font_size=0, legend_background=nothing)
 
 Construct a 2D chart figure with axes, legend, and optional tick customization.
 
@@ -27,6 +28,10 @@ Construct a 2D chart figure with axes, legend, and optional tick customization.
 - `xticks`, `yticks`: explicit tick positions; empty vectors enable auto ticks and `:none` hides ticks, tick labels, and gridlines on that axis.
 - `xtick_labels::Vector{<:AbstractString}`, `ytick_labels::Vector{<:AbstractString}`: custom tick labels; if provided, lengths must match the corresponding tick arrays.
 - `legend::Symbol`: legend location (e.g., `:top_right`, `:top_left`, `:bottom_left`, `:outer_right`).
+- `legend_cols::Int`: number of legend columns. The default `0` selects one
+  column for vertical legends and one row for horizontal legends.
+- `legend_order::Symbol`: order used to fill a multi-column legend; use
+  `:row` to fill rows first or `:column` to fill columns first.
 - `legend_font_size::Real`: legend font size; `0` uses `font_size`.
 - `legend_background::Union{Nothing,Symbol,Color,Tuple}`: legend box fill color; if unset it defaults to white standalone and follows the grid background when drawn inside a `ChartGrid`.
 
@@ -98,6 +103,8 @@ mutable struct Chart <: Figure
         xtick_labels::Vector{<:AbstractString}=String[],
         ytick_labels::Vector{<:AbstractString}=String[],
         legend::Symbol=:top_right,
+        legend_cols::Int=0,
+        legend_order::Symbol=:row,
         legend_font_size::Real=0,
         legend_background::Union{Nothing,Symbol,Color,Tuple}=nothing
     )
@@ -113,7 +120,8 @@ mutable struct Chart <: Figure
 
         width, height = size
         outerpad = 0.01 * min(width, height)
-        the_legend = Legend(; location=legend, font=font, font_size=legend_font_size, background=legend_background, ncols=1)
+        the_legend = Legend(; location=legend, font=font, font_size=legend_font_size,
+            background=legend_background, ncols=legend_cols, order=legend_order)
         xaxis = Axis(direction=:horizontal, limits=xlimits, label=xlabel, font=font, font_size=font_size, ticks=xticks, tick_labels=xtick_labels, nticks=nxticks)
         yaxis = Axis(direction=:vertical, limits=ylimits, label=ylabel, font=font, font_size=font_size, ticks=yticks, tick_labels=ytick_labels, nticks=nyticks)
         background = resolve_color(background)
@@ -773,6 +781,7 @@ end
 function _legend_measure_context(legend::Legend)
     surf = CairoImageSurface(4, 4, Cairo.FORMAT_ARGB32)
     cc = CairoContext(surf)
+    _disable_font_hint_metrics!(cc)
     font = get_font(legend.font)
     select_font_face(cc, font, Cairo.FONT_SLANT_NORMAL, Cairo.FONT_WEIGHT_NORMAL)
     set_font_size(cc, legend.font_size)
@@ -782,17 +791,16 @@ end
 
 function _legend_layout(legend::Legend, plots, cairo_ctx::CairoContext)
     nlabels = length(plots)
-    ncols = legend.ncols
+    ncols = _legend_ncols(legend, nlabels)
     nrows = ceil(Int, nlabels / ncols)
-    nlabels == 0 && return zeros(ncols), Float64[], 0.0, 0.0
+    nlabels == 0 && return LegendLayout(zeros(ncols), Float64[], 0.0, 0.0)
 
     col_widths = zeros(ncols)
     row_heights = zeros(nrows)
     vertical_pad = legend.row_sep
 
     for (k, plot) in enumerate(plots)
-        i = ceil(Int, k / ncols)  # row
-        j = k % ncols == 0 ? ncols : k % ncols # column
+        i, j = _legend_cell(k, nlabels, ncols, legend.order)
         label_width, current_height = getsize(cairo_ctx, plot.label, legend.font_size)
         item_width = legend.handle_length + 2 * legend.inner_pad + label_width
         col_widths[j] = max(col_widths[j], item_width)
@@ -802,7 +810,33 @@ function _legend_layout(legend::Legend, plots, cairo_ctx::CairoContext)
     width = sum(col_widths) + (ncols - 1) * legend.col_sep + 2 * legend.inner_pad
     height = sum(row_heights) + (nrows - 1) * legend.row_sep + 2 * vertical_pad
 
-    return col_widths, row_heights, width, height
+    return LegendLayout(col_widths, row_heights, width, height)
+end
+
+
+const _horizontal_legend_locations = (:top, :bottom, :outer_top, :outer_bottom)
+
+
+function _legend_ncols(legend::Legend, nlabels::Int)
+    legend.ncols > 0 && return legend.ncols
+    return legend.location in _horizontal_legend_locations ? max(nlabels, 1) : 1
+end
+
+
+function _legend_cell(k::Int, nlabels::Int, ncols::Int, order::Symbol)
+    if order == :row
+        return fld(k - 1, ncols) + 1, mod(k - 1, ncols) + 1
+    end
+
+    base, extra = divrem(nlabels, ncols)
+    offset = k
+    for j in 1:ncols
+        column_size = base + (j <= extra)
+        offset <= column_size && return offset, j
+        offset -= column_size
+    end
+
+    throw(BoundsError(1:nlabels, k))
 end
 
 
@@ -830,7 +864,9 @@ function configure!(c::Chart, legend::Legend)
 
     plots = _chart_legend_plots(c)
     cc = _legend_measure_context(legend)
-    _, _, legend.width, legend.height = _legend_layout(legend, plots, cc)
+    legend.layout = _legend_layout(legend, plots, cc)
+    legend.width = legend.layout.width
+    legend.height = legend.layout.height
 end
 
 
@@ -1357,9 +1393,10 @@ function draw!(c::Chart, ctx::RenderContext, legend::Legend)
 
     inner_pad = legend.inner_pad
     col_sep = legend.col_sep
-    ncols = legend.ncols
+    ncols = _legend_ncols(legend, length(plots))
 
-    col_widths, row_heights, legend.width, legend.height = _legend_layout(legend, plots, cairo_ctx)
+    col_widths = legend.layout.col_widths
+    row_heights = legend.layout.row_heights
 
     x1 = legend.frame.x
     y1 = legend.frame.y
@@ -1388,8 +1425,7 @@ function draw!(c::Chart, ctx::RenderContext, legend::Legend)
     stroke(cairo_ctx)
 
     for (k, plot) in enumerate(plots)
-        i = ceil(Int, k / ncols)  # line
-        j = k % ncols == 0 ? ncols : k % ncols # column
+        i, j = _legend_cell(k, length(plots), ncols, legend.order)
         x2 = x1 + inner_pad + sum(col_widths[1:j-1]) + (j - 1) * col_sep
 
         y2 = y1 + legend.row_sep + sum(row_heights[1:i-1]) + (i - 1) * legend.row_sep + row_heights[i] / 2

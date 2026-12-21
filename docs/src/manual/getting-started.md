@@ -233,6 +233,22 @@ save(color_chart, "getting-started-colors.svg")
 
 ![](getting-started-colors.svg)
 
+Use `stop_power` to redistribute a colormap's stop positions nonlinearly. The
+positions are normalized between the first and last stops and then transformed
+as `x -> x^stop_power`, while the endpoint positions and colors are preserved.
+The default `stop_power=1` keeps the original spacing. For example,
+`stop_power=2` moves the normalized midpoint color from `0.5` to `0.25`,
+allocating half of the colormap's color progression to the lower quarter of the
+scalar range:
+
+```@example getting_started
+powered_cmap = Colormap(:coolwarm; stop_power=2)
+powered_cmap.stops[11]
+```
+
+`stop_power` must be finite and positive and can also be used when constructing
+a `Colormap` from explicit stops and colors.
+
 When `color = :auto`, QuickCharts cycles through its default chart palette.
 
 The alias behavior and typo suggestions are available directly through

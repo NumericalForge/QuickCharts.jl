@@ -443,8 +443,8 @@ darken(c::Symbol, ratio::Float64) = darken(Color(c), ratio)
 
 
 """
-    Colormap(stops, colors)
-    Colormap(name::Symbol; limits=Float64[], rev=false)
+    Colormap(stops, colors; stop_power=1)
+    Colormap(name::Symbol; limits=Float64[], rev=false, stop_power=1)
 
 Represent a scalar-to-color lookup table.
 
@@ -456,28 +456,49 @@ range.
 
 The named constructor loads one of QuickCharts' built-in maps. `limits=[lo, hi]`
 clips the stop range before use, and `rev=true` reverses the map.
+
+`stop_power` nonlinearly remaps the stop positions while preserving the first
+and last stops. For a normalized stop position `x`, the remapped position is
+`x^stop_power`. The default value `1` leaves the positions unchanged; for
+example, `stop_power=2` moves the normalized midpoint from `0.5` to `0.25`.
+The value must be finite and positive.
 """
 struct Colormap
     stops::Vector{Float64} # might be resized according to actual data
     colors::Array{Tuple}
 
-    function Colormap(stops, colors)
+    function Colormap(stops, colors; stop_power::Real=1)
         @assert length(stops)==length(colors)
         stops = Float64[stop for stop in stops]
+        stop_power = float(stop_power)
+        isfinite(stop_power) && stop_power > 0 ||
+            throw(ArgumentError("stop_power must be finite and positive"))
+
+        if stop_power != 1.0
+            minstop, maxstop = extrema(stops)
+            maxstop > minstop ||
+                throw(ArgumentError("stop_power requires distinct stop limits"))
+            span = maxstop - minstop
+            stops = [
+                minstop + span * ((stop - minstop) / span)^stop_power
+                for stop in stops
+            ]
+        end
+
         colors = Tuple[rgb(resolve_color(color)) for color in colors]
         return new(stops, colors)
     end
 end
 
 
-function Colormap(cmap_name::Symbol; limits=Float64[], rev=false)
+function Colormap(cmap_name::Symbol; limits=Float64[], rev=false, stop_power::Real=1)
     cmap_name in _colormaps_list || throw(QuickChartsException("Colormap: colormap not found which must be one of $(_colormaps_list)"))
     colormap = _colormaps_dict[cmap_name]
 
     length(limits)==2 && (colormap = clip_colormap(colormap, limits))
     rev && (colormap = reverse(colormap))
 
-    return colormap
+    return Colormap(colormap.stops, colormap.colors; stop_power=stop_power)
 end
 
 # Interpolate a color

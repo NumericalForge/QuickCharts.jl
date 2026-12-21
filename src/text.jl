@@ -50,6 +50,40 @@ end
 # Backward-compatible alias used across plotting files.
 get_font(name::AbstractString) = resolve_font_family(name)
 
+
+# Cairo image surfaces use device-pixel hinting by default, which can make text
+# extents depend on the resolution of the surface used for measurement. Layout
+# geometry is expressed in points, so canonical measurement contexts must use
+# unhinted metrics. Cairo.jl does not currently wrap these font-option calls.
+const _CAIRO_HINT_METRICS_OFF = Int32(1)
+
+function _disable_font_hint_metrics!(cc::CairoContext)
+    options = ccall((:cairo_font_options_create, Cairo.libcairo), Ptr{Cvoid}, ())
+    options == C_NULL && throw(QuickChartsException("Could not create Cairo font options"))
+
+    try
+        ccall(
+            (:cairo_font_options_set_hint_metrics, Cairo.libcairo),
+            Cvoid,
+            (Ptr{Cvoid}, Int32),
+            options,
+            _CAIRO_HINT_METRICS_OFF,
+        )
+        ccall(
+            (:cairo_set_font_options, Cairo.libcairo),
+            Cvoid,
+            (Ptr{Cvoid}, Ptr{Cvoid}),
+            cc.ptr,
+            options,
+        )
+    finally
+        ccall((:cairo_font_options_destroy, Cairo.libcairo), Cvoid, (Ptr{Cvoid},), options)
+    end
+
+    return cc
+end
+
+
 function _current_font_family(cc::CairoContext)
     font_face = ccall((:cairo_get_font_face, Cairo.libcairo), Ptr{Cvoid}, (Ptr{Cvoid},), cc.ptr)
     font_family = ccall((:cairo_toy_font_face_get_family, Cairo.libcairo), Cstring, (Ptr{Cvoid},), font_face)

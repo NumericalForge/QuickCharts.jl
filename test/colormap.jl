@@ -38,6 +38,30 @@ using QuickCharts
     @test magma.colors[end] == (0.987, 0.991, 0.750)
     @test all(isapprox.(magma(0.125), (0.113, 0.0615, 0.273)))
 
+    powered = Colormap(:coolwarm, stop_power=2)
+    @test powered.stops == Colormap(:coolwarm).stops .^ 2
+    @test powered.colors == Colormap(:coolwarm).colors
+    @test all(isapprox.(powered(0.25), Colormap(:coolwarm)(0.5)))
+
+    custom_powered = Colormap(
+        [2.0, 3.0, 4.0],
+        [:blue, :white, :red];
+        stop_power=2,
+    )
+    @test custom_powered.stops == [2.0, 2.5, 4.0]
+
+    limited_powered = Colormap(:coolwarm, limits=[0.2, 0.8], stop_power=2)
+    @test limited_powered.stops[[1, 11, 21]] == [0.2, 0.35, 0.8]
+
+    reversed_powered = Colormap(:coolwarm, rev=true, stop_power=2)
+    @test reversed_powered.stops == Colormap(:coolwarm).stops .^ 2
+    @test reversed_powered.colors == reverse(Colormap(:coolwarm).colors)
+
+    @test_throws ArgumentError Colormap(:viridis, stop_power=0)
+    @test_throws ArgumentError Colormap(:viridis, stop_power=-1)
+    @test_throws ArgumentError Colormap(:viridis, stop_power=Inf)
+    @test_throws ArgumentError Colormap(:viridis, stop_power=NaN)
+
     diverging = QuickCharts.resize(Colormap(:spectral), -1.0, 1.0; diverging=true)
     diverging_twice = QuickCharts.resize(diverging, -1.0, 1.0; diverging=true)
     @test all(isfinite, diverging_twice.stops)
