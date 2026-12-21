@@ -43,13 +43,7 @@ mutable struct Colorbar <: FigureComponent
         length_factor > 0 || throw(ArgumentError("Colorbar length_factor must be positive"))
         font_size > 0 || throw(ArgumentError("Colorbar font_size must be positive"))
         length(limits) == 2 || throw(ArgumentError("Colorbar limits must contain exactly two values"))
-        if bins isa Symbol
-            bins == :auto || throw(ArgumentError("Colorbar bins must be a positive integer or :auto"))
-        elseif bins isa Int
-            bins > 0 || throw(ArgumentError("Colorbar bins must be positive"))
-        else
-            throw(ArgumentError("Colorbar bins must be a positive integer or :auto"))
-        end
+        _validate_auto_count(bins, "Colorbar bins")
         discrete && length(levels) < 2 && throw(ArgumentError("Discrete colorbars require at least two levels"))
 
         resolved_colormap = colormap isa Symbol ? Colormap(colormap) : colormap
@@ -187,31 +181,21 @@ function draw!(::Figure, ctx::RenderContext, cb::Colorbar)
     x1 = cb.frame.x + cb.frame.width
     y1 = cb.frame.y + cb.frame.height
 
-    if cb.location == :right
-        bar_x = x0 + cb.inner_sep
+    if cb.location in (:left, :right)
+        bar_x = cb.location == :right ? x0 + cb.inner_sep : x1 - cb.inner_sep - cb.thickness
         bar_y = y0 + 0.5 * (cb.frame.height - cb.height)
-        cb.axis.frame = Frame(bar_x + cb.thickness + cb.axis.tick_length, bar_y, cb.axis.width, cb.height)
-        draw!(cb.axis, ctx)
-        _draw_colorbar_bar!(cairo_ctx, cb, bar_x, bar_y, cb.thickness, cb.height)
-    elseif cb.location == :left
-        bar_x = x1 - cb.inner_sep - cb.thickness
-        bar_y = y0 + 0.5 * (cb.frame.height - cb.height)
-        cb.axis.frame = Frame(x0, bar_y, cb.axis.width, cb.height)
-        draw!(cb.axis, ctx)
-        _draw_colorbar_bar!(cairo_ctx, cb, bar_x, bar_y, cb.thickness, cb.height)
-    elseif cb.location == :bottom
-        bar_x = x0 + 0.5 * (cb.frame.width - cb.width)
-        bar_y = y0 + cb.inner_sep
-        cb.axis.frame = Frame(bar_x, bar_y + cb.thickness + cb.axis.tick_length, cb.width, cb.axis.height)
-        draw!(cb.axis, ctx)
-        _draw_colorbar_bar!(cairo_ctx, cb, bar_x, bar_y, cb.width, cb.thickness)
+        ax_x = cb.location == :right ? bar_x + cb.thickness + cb.axis.tick_length : x0
+        cb.axis.frame = Frame(ax_x, bar_y, cb.axis.width, cb.height)
+        bar_w, bar_h = cb.thickness, cb.height
     else
         bar_x = x0 + 0.5 * (cb.frame.width - cb.width)
-        bar_y = y1 - cb.inner_sep - cb.thickness
-        cb.axis.frame = Frame(bar_x, y0, cb.width, cb.axis.height)
-        draw!(cb.axis, ctx)
-        _draw_colorbar_bar!(cairo_ctx, cb, bar_x, bar_y, cb.width, cb.thickness)
+        bar_y = cb.location == :bottom ? y0 + cb.inner_sep : y1 - cb.inner_sep - cb.thickness
+        ax_y = cb.location == :bottom ? bar_y + cb.thickness + cb.axis.tick_length : y0
+        cb.axis.frame = Frame(bar_x, ax_y, cb.width, cb.axis.height)
+        bar_w, bar_h = cb.width, cb.thickness
     end
 
+    draw!(cb.axis, ctx)
+    _draw_colorbar_bar!(cairo_ctx, cb, bar_x, bar_y, bar_w, bar_h)
     return nothing
 end

@@ -4,6 +4,13 @@ const _line_style_list = [:none, :solid, :dot, :dash, :dashdot]
 const _mark_list = [:none, :circle, :square, :triangle, :utriangle, :cross, :xcross, :diamond, :pentagon, :hexagon, :star, :hatch, :hash]
 const _tag_anchor_list = [:top, :top_right, :right, :bottom_right, :bottom, :bottom_left, :left, :top_left]
 
+function _line_dash_pattern(line_style::Symbol, line_width::Real)
+    line_style == :dash && return [4.0, 2.4] * line_width
+    line_style == :dashdot && return [2.0, 1.0, 2.0, 1.0] * line_width
+    line_style == :dot && return [1.0, 1.0] * line_width
+    return Float64[]
+end
+
 
 """
     DataSeries
@@ -90,14 +97,8 @@ mutable struct LineSeries <: DataSeries
 
         n = min(length(X), length(Y))
 
-        if length(dash)==0
-            if line_style==:dash
-                dash = [4.0, 2.4]*line_width
-            elseif line_style==:dashdot
-                dash = [2.0, 1.0, 2.0, 1.0]*line_width
-            elseif line_style==:dot
-                dash = [1.0, 1.0]*line_width
-            end
+        if isempty(dash)
+            dash = _line_dash_pattern(line_style, line_width)
         else
             line_style = :dash
         end
@@ -240,22 +241,7 @@ mutable struct QuiverSeries <: DataSeries
 end
 
 
-function draw_polygon(cc::CairoContext, x, y, n, length, color, strokecolor; angle=0, draw_stroke=true)
-    Δθ = 360/n
-    minθ = angle + 90
-    maxθ = angle + 360 + 90
-
-    for θ in minθ:Δθ:maxθ
-        xi = x + length*cosd(θ)
-        yi = y - length*sind(θ)
-        if θ==angle
-            move_to(cc, xi, yi)
-        else
-            line_to(cc, xi, yi)
-        end
-    end
-
-    close_path(cc)
+function _fill_and_stroke!(cc::CairoContext, color, strokecolor, draw_stroke::Bool)
     set_source_rgb(cc, rgb(color)...)
     if draw_stroke
         fill_preserve(cc)
@@ -266,54 +252,40 @@ function draw_polygon(cc::CairoContext, x, y, n, length, color, strokecolor; ang
     end
 end
 
+function draw_polygon(cc::CairoContext, x, y, n, length, color, strokecolor; angle=0, draw_stroke=true)
+    Δθ = 360 / n
+    minθ = angle + 90
+    maxθ = minθ + 360
+    for (i, θ) in enumerate(minθ:Δθ:maxθ)
+        xi = x + length * cosd(θ)
+        yi = y - length * sind(θ)
+        i == 1 ? move_to(cc, xi, yi) : line_to(cc, xi, yi)
+    end
+    close_path(cc)
+    _fill_and_stroke!(cc, color, strokecolor, draw_stroke)
+end
 
 function draw_star(cc::CairoContext, x, y, n, length, color, strokecolor; angle=0, draw_stroke=true)
-    Δθ = 360/n/2
+    Δθ = 360 / (2n)
     minθ = angle + 90
-    maxθ = angle + 360 + 90
-
-
-    for (i,θ) in enumerate(minθ:Δθ:maxθ)
-        if i%2==1
-            xi = x + length*cosd(θ)
-            yi = y - length*sind(θ)
-        else
-            xi = x + 0.5*length*cosd(θ)
-            yi = y - 0.5*length*sind(θ)
-        end
-        if θ==angle
-            move_to(cc, xi, yi)
-        else
-            line_to(cc, xi, yi)
-        end
+    maxθ = minθ + 360
+    for (i, θ) in enumerate(minθ:Δθ:maxθ)
+        r = isodd(i) ? length : 0.5 * length
+        xi = x + r * cosd(θ)
+        yi = y - r * sind(θ)
+        i == 1 ? move_to(cc, xi, yi) : line_to(cc, xi, yi)
     end
-
     close_path(cc)
-    set_source_rgb(cc, rgb(color)...)
-    if draw_stroke
-        fill_preserve(cc)
-        set_source_rgb(cc, rgb(strokecolor)...)
-        stroke(cc)
-    else
-        fill(cc)
-    end
+    _fill_and_stroke!(cc, color, strokecolor, draw_stroke)
 end
 
-
 function draw_mark(cc::CairoContext, x, y, mark, size, color, strokecolor; draw_stroke=true)
-    radius = size/2
+    radius = size / 2
     new_path(cc)
 
-    if mark==:circle
-        arc(cc, x, y, radius, 0, 2*pi)
-        set_source_rgb(cc, rgb(color)...)
-        if draw_stroke
-            fill_preserve(cc)
-            set_source_rgb(cc, rgb(strokecolor)...)
-            stroke(cc)
-        else
-            fill(cc)
-        end
+    if mark == :circle
+        arc(cc, x, y, radius, 0, 2 * pi)
+        _fill_and_stroke!(cc, color, strokecolor, draw_stroke)
     elseif mark==:square
         draw_polygon(cc, x, y, 4, 1.2*radius, color, strokecolor, angle=45, draw_stroke=draw_stroke)
     elseif mark==:diamond

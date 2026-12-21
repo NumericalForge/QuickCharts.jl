@@ -200,6 +200,10 @@ directories are created automatically. PNG output is rasterized at a higher
 internal scale and uses a white background when the figure background is
 `nothing`; vector outputs leave a `nothing` background transparent/unfilled.
 """
+function _raster_pixels(figure::Figure)
+    return round(Int, _png_raster_scale * figure.width), round(Int, _png_raster_scale * figure.height)
+end
+
 function save(figure::Figure, files::String...)
     configure!(figure)
 
@@ -209,20 +213,19 @@ function save(figure::Figure, files::String...)
         ispath(dir) || mkpath(dir)
 
         fmt = splitext(file)[end]
-        if fmt==".pdf"
+        base_matrix = _identity_matrix()
+        if fmt == ".pdf"
             surf = CairoPDFSurface(file, width, height)
             backend = :pdf
-            base_matrix = _identity_matrix()
-        elseif fmt==".svg"
+        elseif fmt == ".svg"
             surf = CairoSVGSurface(file, width, height)
             backend = :svg
-            base_matrix = _identity_matrix()
-        elseif fmt==".ps"
+        elseif fmt == ".ps"
             surf = CairoPSSurface(file, width, height)
             backend = :ps
-            base_matrix = _identity_matrix()
-        elseif fmt==".png"
-            surf = CairoImageSurface(round(Int, _png_raster_scale * width), round(Int, _png_raster_scale * height), Cairo.FORMAT_ARGB32)
+        elseif fmt == ".png"
+            pw, ph = _raster_pixels(figure)
+            surf = CairoImageSurface(pw, ph, Cairo.FORMAT_ARGB32)
             backend = :png
             base_matrix = CairoMatrix([_png_raster_scale, 0, 0, _png_raster_scale, 0, 0]...)
         else

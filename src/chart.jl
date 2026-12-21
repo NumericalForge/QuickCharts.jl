@@ -264,18 +264,8 @@ Construct a [`BarSeries`](@ref), attach it to `chart`, and return it.
 # Returns
 - The created series object.
 """
-function add_bar(
-    chart::Chart,
-    X::AbstractVector,
-    Y::AbstractVector;
-    color::Union{Symbol,Color,Tuple}=:auto,
-    line_width=0.5,
-    label="",
-    bar_width=0.0,
-    bar_base=0.0,
-    order=0,
-)
-    return add_series(chart, BarSeries(X, Y; color=color, line_width=line_width, label=label, bar_width=bar_width, bar_base=bar_base, order=order))
+function add_bar(chart::Chart, X::AbstractVector, Y::AbstractVector; kwargs...)
+    return add_series(chart, BarSeries(X, Y; kwargs...))
 end
 
 """
@@ -286,48 +276,8 @@ Add a contour series to `chart`.
 Set `filled=true` to draw filled contour bands. Filled contours draw contour
 lines too unless `line_style=:none`.
 """
-function add_contour(
-    chart::Chart,
-    x::AbstractVector,
-    y::AbstractVector,
-    z::AbstractMatrix;
-    filled::Bool=false,
-    levels=nothing,
-    nlevels::Int=10,
-    label::AbstractString="",
-    order::Int=0,
-    color=:auto,
-    line_width::Real=0.5,
-    line_style::Symbol=:solid,
-    colormap=Colormap(:viridis),
-    alpha::Real=1.0,
-    colorbar::Symbol=:right,
-    colorbar_ratio::Real=1.0,
-    colorbar_label::AbstractString="",
-    colorbar_ticks::AbstractVector{<:Real}=Float64[],
-    colorbar_tick_labels::AbstractVector{<:AbstractString}=String[],
-)
-    series = ContourSeries(
-        x,
-        y,
-        z;
-        filled=filled,
-        levels=levels,
-        nlevels=nlevels,
-        label=label,
-        order=order,
-        color=color,
-        line_width=line_width,
-        line_style=line_style,
-        colormap=colormap,
-        alpha=alpha,
-        colorbar=colorbar,
-        colorbar_ratio=colorbar_ratio,
-        colorbar_label=colorbar_label,
-        colorbar_ticks=colorbar_ticks,
-        colorbar_tick_labels=colorbar_tick_labels,
-    )
-    return add_series(chart, series)
+function add_contour(chart::Chart, x::AbstractVector, y::AbstractVector, z::AbstractMatrix; kwargs...)
+    return add_series(chart, ContourSeries(x, y, z; kwargs...))
 end
 
 
@@ -645,16 +595,13 @@ _series_has_legend_entry(series::DataSeries) = series.label != ""
 _series_has_legend_entry(series::ContourSeries) = series.label != "" && !_contour_has_colorbar(series)
 
 
-function _series_axis_extent(series::LineSeries, ax::Axis)
-    if ax.direction == :horizontal
-        isempty(series.X) && return nothing
-        return minimum(series.X), maximum(series.X)
-    end
+_vector_extrema(v) = isempty(v) ? nothing : (minimum(v), maximum(v))
 
-    isempty(series.Y) && return nothing
-    return minimum(series.Y), maximum(series.Y)
-end
+_series_axis_extent(series::Union{LineSeries,QuiverSeries}, ax::Axis) =
+    _vector_extrema(ax.direction == :horizontal ? series.X : series.Y)
 
+_series_axis_extent(series::ContourSeries, ax::Axis) =
+    _vector_extrema(ax.direction == :horizontal ? series.x : series.y)
 
 function _series_axis_extent(series::BarSeries, ax::Axis)
     if ax.direction == :horizontal
@@ -666,28 +613,6 @@ function _series_axis_extent(series::BarSeries, ax::Axis)
     isempty(series.Y) && return nothing
     base = series.bar_base
     return minimum(min.(series.Y, base)), maximum(max.(series.Y, base))
-end
-
-
-function _series_axis_extent(series::QuiverSeries, ax::Axis)
-    if ax.direction == :horizontal
-        isempty(series.X) && return nothing
-        return minimum(series.X), maximum(series.X)
-    end
-
-    isempty(series.Y) && return nothing
-    return minimum(series.Y), maximum(series.Y)
-end
-
-
-function _series_axis_extent(series::ContourSeries, ax::Axis)
-    if ax.direction == :horizontal
-        isempty(series.x) && return nothing
-        return minimum(series.x), maximum(series.x)
-    end
-
-    isempty(series.y) && return nothing
-    return minimum(series.y), maximum(series.y)
 end
 
 
@@ -778,15 +703,8 @@ function _chart_assign_side_frames!(c::Chart, items::Vector{FigureComponent}, si
 end
 
 
-function _legend_measure_context(legend::Legend)
-    surf = CairoImageSurface(4, 4, Cairo.FORMAT_ARGB32)
-    cc = CairoContext(surf)
-    _disable_font_hint_metrics!(cc)
-    font = get_font(legend.font)
-    select_font_face(cc, font, Cairo.FONT_SLANT_NORMAL, Cairo.FONT_WEIGHT_NORMAL)
-    set_font_size(cc, legend.font_size)
-    return cc
-end
+_legend_measure_context(legend::Legend) =
+    _measurement_context(legend.font, legend.font_size; disable_hint_metrics=true)
 
 
 function _legend_layout(legend::Legend, plots, cairo_ctx::CairoContext)
@@ -877,11 +795,8 @@ end
 
 function _chart_title_height(c::Chart)
     isempty(c.title_box.text) && return 0.0
-    surf = CairoImageSurface(4, 4, Cairo.FORMAT_ARGB32)
-    cc = CairoContext(surf)
-    select_font_face(cc, get_font(c.xaxis.font), Cairo.FONT_SLANT_NORMAL, Cairo.FONT_WEIGHT_NORMAL)
-    set_font_size(cc, _chart_title_font_size(c))
-    return getsize(cc, c.title_box.text, _chart_title_font_size(c))[2]
+    fs = _chart_title_font_size(c)
+    return getsize(_measurement_context(c.xaxis.font, fs), c.title_box.text, fs)[2]
 end
 
 
@@ -1079,10 +994,8 @@ end
 
 
 function _set_contour_line_dash!(cairo_ctx::CairoContext, line_style::Symbol, line_width::Float64)
-    line_style == :solid && return nothing
-    line_style == :dash && return set_dash(cairo_ctx, [4.0, 2.4] .* line_width)
-    line_style == :dashdot && return set_dash(cairo_ctx, [2.0, 1.0, 2.0, 1.0] .* line_width)
-    line_style == :dot && return set_dash(cairo_ctx, [1.0, 1.0] .* line_width)
+    pattern = _line_dash_pattern(line_style, line_width)
+    isempty(pattern) || set_dash(cairo_ctx, pattern)
     return nothing
 end
 
@@ -1169,48 +1082,26 @@ end
 
 function draw!(chart::Chart, ctx::RenderContext, p::BarSeries)
     cairo_ctx = ctx.cairo_ctx
-
     reset_matrix!(ctx)
-    set_source_rgb(cairo_ctx, rgb(p.color)...)
     set_line_width(cairo_ctx, p.line_width * ctx.width_scale)
     set_line_join(cairo_ctx, Cairo.CAIRO_LINE_JOIN_ROUND)
 
-    n = length(p.X)
-    X = float.(p.X)
-    Y = float.(p.Y)
-    xmin, xmax = chart.xaxis.limits
-    xspan = abs(xmax - xmin)
-
-    w = p.bar_width
-    if w == 0
-        if n > 1
-            Xu = unique(sort(collect(X)))
-            if length(Xu) > 1
-                dx = minimum(diff(Xu))
-                w = 0.56 * abs(dx)
-            end
-        end
-        w == 0 && (w = xspan > 0 ? 0.035 * xspan : 1.0)
-    end
+    w = _chart_bar_width(p)
     base = p.bar_base
+    xden = abs(chart.xaxis.limits[2] - chart.xaxis.limits[1])
+    yden = abs(chart.yaxis.limits[2] - chart.yaxis.limits[1])
+    rect_w = xden > 0 ? chart.canvas.frame.width / xden * w : 0.0
+    yscale = yden > 0 ? chart.canvas.frame.height / yden : 0.0
+    fill_rgb = rgb(p.color)
 
-    for (x, y) in zip(X, Y)
-        y0 = base
-        h = y - y0
-        xleft = x - 0.5 * w
-        ytop = h >= 0 ? y : y0
-        rect_x, rect_y = data2user(chart.canvas, xleft, ytop)
-        xden = abs(chart.xaxis.limits[2] - chart.xaxis.limits[1])
-        yden = abs(chart.yaxis.limits[2] - chart.yaxis.limits[1])
-        rect_w = xden > 0 ? chart.canvas.frame.width / xden * w : 0.0
-        rect_h = yden > 0 ? chart.canvas.frame.height / yden * abs(h) : 0.0
-
-        rectangle(cairo_ctx, rect_x, rect_y, rect_w, rect_h)
+    for (x, y) in zip(float.(p.X), float.(p.Y))
+        h = y - base
+        rect_x, rect_y = data2user(chart.canvas, x - 0.5 * w, h >= 0 ? y : base)
+        rectangle(cairo_ctx, rect_x, rect_y, rect_w, yscale * abs(h))
+        set_source_rgb(cairo_ctx, fill_rgb...)
         fill_preserve(cairo_ctx)
         set_source_rgb(cairo_ctx, 0.0, 0.0, 0.0)
-        set_line_width(cairo_ctx, p.line_width * ctx.width_scale)
         stroke(cairo_ctx)
-        set_source_rgb(cairo_ctx, rgb(p.color)...)
     end
 end
 
@@ -1382,117 +1273,101 @@ function draw!(chart::Chart, ctx::RenderContext, p::LineSeries)
 end
 
 
+function _draw_rounded_rect!(cc::CairoContext, x1, y1, x2, y2, r)
+    move_to(cc, x1, y1 + r)
+    line_to(cc, x1, y2 - r)
+    curve_to(cc, x1, y2, x1, y2, x1 + r, y2)
+    line_to(cc, x2 - r, y2)
+    curve_to(cc, x2, y2, x2, y2, x2, y2 - r)
+    line_to(cc, x2, y1 + r)
+    curve_to(cc, x2, y1, x2, y1, x2 - r, y1)
+    line_to(cc, x1 + r, y1)
+    curve_to(cc, x1, y1, x1, y1, x1, y1 + r)
+    close_path(cc)
+end
+
+function _draw_legend_handle!(ctx::RenderContext, legend::Legend, plot::BarSeries, x2, y2)
+    cc = ctx.cairo_ctx
+    hbar = 0.6 * legend.font_size
+    rectangle(cc, x2, y2 - 0.5 * hbar, legend.handle_length, hbar)
+    set_source_rgb(cc, rgb(plot.color)...)
+    fill_preserve(cc)
+    set_source_rgb(cc, 0.0, 0.0, 0.0)
+    set_line_width(cc, max(plot.line_width, 0.4) * ctx.width_scale)
+    stroke(cc)
+end
+
+function _draw_legend_handle!(ctx::RenderContext, legend::Legend, plot::ContourSeries, x2, y2)
+    cc = ctx.cairo_ctx
+    midpoint = 0.5 * (plot.levels[1] + plot.levels[end])
+    if plot.filled
+        hbar = 0.6 * legend.font_size
+        r, g, b = plot.colormap(midpoint)
+        set_source_rgba(cc, r, g, b, plot.alpha)
+        rectangle(cc, x2, y2 - 0.5 * hbar, legend.handle_length, hbar)
+        fill_preserve(cc)
+    end
+    plot.line_style == :none && return
+    set_source_rgb(cc, rgb(_contour_line_color(plot, midpoint))...)
+    lw = plot.filled ? max(plot.line_width, 0.4) : plot.line_width
+    set_line_width(cc, lw * ctx.width_scale)
+    _set_contour_line_dash!(cc, plot.line_style, plot.line_width)
+    move_to(cc, x2, y2); rel_line_to(cc, legend.handle_length, 0.0); stroke(cc)
+    set_dash(cc, Float64[])
+end
+
+function _draw_legend_handle!(ctx::RenderContext, legend::Legend, plot::QuiverSeries, x2, y2)
+    cc = ctx.cairo_ctx
+    set_source_rgb(cc, rgb(plot.color)...)
+    set_line_width(cc, plot.line_width * ctx.width_scale)
+    set_line_join(cc, Cairo.CAIRO_LINE_JOIN_ROUND)
+    set_line_cap(cc, Cairo.CAIRO_LINE_CAP_ROUND)
+    _draw_filled_arrow!(cc, x2, y2, x2 + legend.handle_length, y2; head_length=min(0.45 * legend.handle_length, plot.head_length))
+end
+
+function _draw_legend_handle!(ctx::RenderContext, legend::Legend, plot::LineSeries, x2, y2)
+    cc = ctx.cairo_ctx
+    if plot.line_style != :none
+        set_source_rgb(cc, rgb(plot.color)...)
+        move_to(cc, x2, y2); rel_line_to(cc, legend.handle_length, 0)
+        set_line_width(cc, plot.line_width * ctx.width_scale)
+        plot.line_style != :solid && set_dash(cc, plot.dash)
+        stroke(cc)
+        set_dash(cc, Float64[])
+    end
+    draw_mark(cc, x2 + legend.handle_length / 2, y2, plot.mark, plot.mark_size, plot.mark_color, plot.mark_stroke_color)
+end
+
 function draw!(c::Chart, ctx::RenderContext, legend::Legend)
     cairo_ctx = ctx.cairo_ctx
-
     plots = _chart_legend_plots(c)
+    nplots = length(plots)
 
     set_font_size(cairo_ctx, legend.font_size)
-    font = get_font(legend.font)
-    select_font_face(cairo_ctx, font, Cairo.FONT_SLANT_NORMAL, Cairo.FONT_WEIGHT_NORMAL)
-
-    inner_pad = legend.inner_pad
-    col_sep = legend.col_sep
-    ncols = _legend_ncols(legend, length(plots))
-
-    col_widths = legend.layout.col_widths
-    row_heights = legend.layout.row_heights
-
-    x1 = legend.frame.x
-    y1 = legend.frame.y
-    x2 = legend.frame.x + legend.frame.width
-    y2 = legend.frame.y + legend.frame.height
-
+    select_font_face(cairo_ctx, get_font(legend.font), Cairo.FONT_SLANT_NORMAL, Cairo.FONT_WEIGHT_NORMAL)
     reset_matrix!(ctx)
 
-    # draw rounded rectangle
+    x1, y1 = legend.frame.x, legend.frame.y
     r = 0.02 * min(c.canvas.frame.width, c.canvas.frame.height)
-    move_to(cairo_ctx, x1, y1 + r)
-    line_to(cairo_ctx, x1, y2 - r)
-    curve_to(cairo_ctx, x1, y2, x1, y2, x1 + r, y2)
-    line_to(cairo_ctx, x2 - r, y2)
-    curve_to(cairo_ctx, x2, y2, x2, y2, x2, y2 - r)
-    line_to(cairo_ctx, x2, y1 + r)
-    curve_to(cairo_ctx, x2, y1, x2, y1, x2 - r, y1)
-    line_to(cairo_ctx, x1 + r, y1)
-    curve_to(cairo_ctx, x1, y1, x1, y1, x1, y1 + r)
-    close_path(cairo_ctx)
-    legend_background = something(legend.background, ctx.background, Color(:white))
-    set_source_rgba(cairo_ctx, rgba(legend_background)...)
+    _draw_rounded_rect!(cairo_ctx, x1, y1, x1 + legend.frame.width, y1 + legend.frame.height, r)
+    set_source_rgba(cairo_ctx, rgba(something(legend.background, ctx.background, Color(:white)))...)
     fill_preserve(cairo_ctx)
-    set_source_rgb(cairo_ctx, 0, 0, 0) # black
+    set_source_rgb(cairo_ctx, 0, 0, 0)
     set_line_width(cairo_ctx, 0.4 * ctx.width_scale)
     stroke(cairo_ctx)
 
+    ncols = _legend_ncols(legend, nplots)
+    col_widths, row_heights = legend.layout.col_widths, legend.layout.row_heights
+    col_x = cumsum([0.0; col_widths[1:end-1]]) .+ legend.inner_pad .+ (0:length(col_widths)-1) .* legend.col_sep
+    row_y = cumsum([0.0; row_heights[1:end-1]]) .+ legend.row_sep .+ (0:length(row_heights)-1) .* legend.row_sep .+ row_heights ./ 2
+
     for (k, plot) in enumerate(plots)
-        i, j = _legend_cell(k, length(plots), ncols, legend.order)
-        x2 = x1 + inner_pad + sum(col_widths[1:j-1]) + (j - 1) * col_sep
-
-        y2 = y1 + legend.row_sep + sum(row_heights[1:i-1]) + (i - 1) * legend.row_sep + row_heights[i] / 2
-
-        plot isa ContourSeries || set_source_rgb(cairo_ctx, rgb(plot.color)...)
-        if plot isa BarSeries
-            hbar = 0.6 * legend.font_size
-            rectangle(cairo_ctx, x2, y2 - 0.5 * hbar, legend.handle_length, hbar)
-            fill_preserve(cairo_ctx)
-            set_source_rgb(cairo_ctx, 0.0, 0.0, 0.0)
-            set_line_width(cairo_ctx, max(plot.line_width, 0.4) * ctx.width_scale)
-            stroke(cairo_ctx)
-            set_source_rgb(cairo_ctx, rgb(plot.color)...)
-        elseif plot isa ContourSeries && plot.filled
-            hbar = 0.6 * legend.font_size
-            midpoint = 0.5 * (plot.levels[1] + plot.levels[end])
-            r, g, b = plot.colormap(midpoint)
-            set_source_rgba(cairo_ctx, r, g, b, plot.alpha)
-            rectangle(cairo_ctx, x2, y2 - 0.5 * hbar, legend.handle_length, hbar)
-            fill_preserve(cairo_ctx)
-            if plot.line_style != :none
-                set_source_rgb(cairo_ctx, rgb(_contour_line_color(plot, midpoint))...)
-                set_line_width(cairo_ctx, max(plot.line_width, 0.4) * ctx.width_scale)
-                _set_contour_line_dash!(cairo_ctx, plot.line_style, plot.line_width)
-                move_to(cairo_ctx, x2, y2)
-                rel_line_to(cairo_ctx, legend.handle_length, 0.0)
-                stroke(cairo_ctx)
-                set_dash(cairo_ctx, Float64[])
-            end
-        elseif plot isa ContourSeries
-            midpoint = 0.5 * (plot.levels[1] + plot.levels[end])
-            set_source_rgb(cairo_ctx, rgb(_contour_line_color(plot, midpoint))...)
-            move_to(cairo_ctx, x2, y2)
-            rel_line_to(cairo_ctx, legend.handle_length, 0)
-            set_line_width(cairo_ctx, plot.line_width * ctx.width_scale)
-            _set_contour_line_dash!(cairo_ctx, plot.line_style, plot.line_width)
-            stroke(cairo_ctx)
-            set_dash(cairo_ctx, Float64[])
-        elseif plot isa QuiverSeries
-            set_source_rgb(cairo_ctx, rgb(plot.color)...)
-            set_line_width(cairo_ctx, plot.line_width * ctx.width_scale)
-            set_line_join(cairo_ctx, Cairo.CAIRO_LINE_JOIN_ROUND)
-            set_line_cap(cairo_ctx, Cairo.CAIRO_LINE_CAP_ROUND)
-            _draw_filled_arrow!(cairo_ctx, x2, y2, x2 + legend.handle_length, y2; head_length=min(0.45 * legend.handle_length, plot.head_length))
-        elseif plot.line_style != :none
-            move_to(cairo_ctx, x2, y2)
-            rel_line_to(cairo_ctx, legend.handle_length, 0)
-            set_line_width(cairo_ctx, plot.line_width * ctx.width_scale)
-            plot.line_style != :solid && set_dash(cairo_ctx, plot.dash)
-            stroke(cairo_ctx)
-            set_dash(cairo_ctx, Float64[])
-        end
-
-        # draw mark
-        if plot isa LineSeries
-            x = x2 + legend.handle_length / 2
-            draw_mark(cairo_ctx, x, y2, plot.mark, plot.mark_size, plot.mark_color, plot.mark_stroke_color)
-        end
-
-        # draw label
-        x = x2 + legend.handle_length + 2 * inner_pad
-        y = y2
-
+        i, j = _legend_cell(k, nplots, ncols, legend.order)
+        hx, hy = x1 + col_x[j], y1 + row_y[i]
+        _draw_legend_handle!(ctx, legend, plot, hx, hy)
         set_source_rgb(cairo_ctx, 0, 0, 0)
-        draw_text(cairo_ctx, x, y, plot.label, halign="left", valign="center", angle=0)
+        draw_text(cairo_ctx, hx + legend.handle_length + 2 * legend.inner_pad, hy, plot.label, halign="left", valign="center", angle=0)
     end
-
 end
 
 
@@ -1536,21 +1411,8 @@ function draw_contents!(c::Chart, ctx::RenderContext)
         draw!(c, ctx, item)
     end
 
-    for item in c.left_items
-        cb = item::Colorbar
-        draw!(c, ctx, cb)
-    end
-    for item in c.right_items
-        cb = item::Colorbar
-        draw!(c, ctx, cb)
-    end
-    for item in c.top_items
-        cb = item::Colorbar
-        draw!(c, ctx, cb)
-    end
-    for item in c.bottom_items
-        cb = item::Colorbar
-        draw!(c, ctx, cb)
+    for items in (c.left_items, c.right_items, c.top_items, c.bottom_items), item in items
+        draw!(c, ctx, item::Colorbar)
     end
 
     # draw legend last

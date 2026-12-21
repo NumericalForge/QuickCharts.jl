@@ -142,6 +142,29 @@ function _annotation_connector_points(cx::Float64, cy::Float64, w::Float64, h::F
 end
 
 
+function _draw_chevron_arrowhead!(cairo_ctx::CairoContext, tipx, tipy, x_prev, y_prev, line_width)
+    vx, vy = tipx - x_prev, tipy - y_prev
+    vlen = hypot(vx, vy)
+    vlen > 1e-8 || return
+
+    ux, uy = vx / vlen, vy / vlen
+    nx, ny = -uy, ux
+    head_len = max(6.0 * line_width, 4.0)
+    head_w = 0.9 * head_len
+    notch_depth = 0.45 * head_len
+
+    basex, basey = tipx - head_len * ux, tipy - head_len * uy
+    notchx, notchy = tipx - (head_len - notch_depth) * ux, tipy - (head_len - notch_depth) * uy
+
+    move_to(cairo_ctx, tipx, tipy)
+    line_to(cairo_ctx, basex + 0.5 * head_w * nx, basey + 0.5 * head_w * ny)
+    line_to(cairo_ctx, notchx, notchy)
+    line_to(cairo_ctx, basex - 0.5 * head_w * nx, basey - 0.5 * head_w * ny)
+    close_path(cairo_ctx)
+    fill(cairo_ctx)
+end
+
+
 function draw!(c::Figure, ctx::RenderContext, a::Annotation)
     cairo_ctx = ctx.cairo_ctx
     font_size = something(a.font_size, c.xaxis.font_size * 0.8)
@@ -185,50 +208,9 @@ function draw!(c::Figure, ctx::RenderContext, a::Annotation)
         for (xp, yp) in points[2:end]
             line_to(cairo_ctx, xp, yp)
         end
-        if length(points) >= 2
-            x_prev, y_prev = points[end - 1]
-            x, y = points[end]
-        else
-            x, y = points[end]
-        end
-
+        length(points) >= 2 && ((x_prev, y_prev) = points[end - 1])
         stroke(cairo_ctx)
 
-        # Draw a concave (chevron/notched) arrowhead at target.
-        vx = xa - x_prev
-        vy = ya - y_prev
-        vlen = hypot(vx, vy)
-        if vlen < 1e-8
-            vx = xa - x
-            vy = ya - y
-            vlen = hypot(vx, vy)
-        end
-        if vlen > 1e-8
-            ux = vx / vlen
-            uy = vy / vlen
-            nx = -uy
-            ny = ux
-
-            head_len = max(6.0 * a.line_width, 4.0)
-            head_w = 0.9 * head_len
-            notch_depth = 0.45 * head_len
-
-            tipx, tipy = xa, ya
-            basex = tipx - head_len * ux
-            basey = tipy - head_len * uy
-            leftx = basex + 0.5 * head_w * nx
-            lefty = basey + 0.5 * head_w * ny
-            rightx = basex - 0.5 * head_w * nx
-            righty = basey - 0.5 * head_w * ny
-            notchx = tipx - (head_len - notch_depth) * ux
-            notchy = tipy - (head_len - notch_depth) * uy
-
-            move_to(cairo_ctx, tipx, tipy)
-            line_to(cairo_ctx, leftx, lefty)
-            line_to(cairo_ctx, notchx, notchy)
-            line_to(cairo_ctx, rightx, righty)
-            close_path(cairo_ctx)
-            fill(cairo_ctx)
-        end
+        _draw_chevron_arrowhead!(cairo_ctx, xa, ya, x_prev, y_prev, a.line_width)
     end
 end

@@ -119,11 +119,7 @@ end
 _video_frame_filename(frame_dir::AbstractString, i::Integer) = joinpath(frame_dir, @sprintf("frame-%06d.png", i))
 
 
-function _video_frame_pixels(figure::Figure)
-    width = round(Int, _png_raster_scale * figure.width)
-    height = round(Int, _png_raster_scale * figure.height)
-    return width, height
-end
+_video_frame_pixels(figure::Figure) = _raster_pixels(figure)
 
 
 function _check_video_frame_sizes(video::VideoBuilder)

@@ -1,5 +1,15 @@
 # This file is part of the QuickCharts.jl package. It is licensed under the MIT License.
 
+function _validate_auto_count(value, label::AbstractString)
+    if value isa Symbol
+        value == :auto || throw(ArgumentError("$(label) must be a positive integer or :auto"))
+    elseif value isa Int
+        value > 0 || throw(ArgumentError("$(label) must be positive"))
+    else
+        throw(ArgumentError("$(label) must be a positive integer or :auto"))
+    end
+end
+
 """
     Axis(; kwargs...)
 
@@ -75,13 +85,7 @@ mutable struct Axis<:FigureComponent
             end
         end
 
-        if nticks isa Symbol
-            nticks == :auto || throw(ArgumentError("Axis: nticks must be a positive integer or :auto"))
-        elseif nticks isa Int
-            nticks > 0 || throw(ArgumentError("Axis: nticks must be positive"))
-        else
-            throw(ArgumentError("Axis: nticks must be a positive integer or :auto"))
-        end
+        _validate_auto_count(nticks, "Axis: nticks")
 
         show_ticks = true
         if ticks === :none
@@ -278,13 +282,6 @@ function _auto_ticks(vinf::Real, vsup::Real, target::Int; prefer_endpoints::Bool
 end
 
 
-function _tick_round_digits(dv::Real)
-    dv == 0 && return 12
-    exponent = floor(Int, log10(abs(float(dv))))
-    return max(0, -exponent + 2)
-end
-
-
 function compute_auto_limits(extent::AbstractVector{<:Real};
     padding_fraction::Real=0.03,
     degenerate_fraction::Real=0.05,
@@ -389,11 +386,6 @@ function _axis_tick_label_extent(ax::Axis)
     widths = [getsize(lbl, ax.font_size)[1] for lbl in ax.tick_labels]
     heights = [getsize(lbl, ax.font_size)[2] for lbl in ax.tick_labels]
     return maximum(widths), maximum(heights)
-end
-
-
-function axis_right_overhang(ax::Axis)
-    return 0.0
 end
 
 
@@ -517,90 +509,73 @@ end
 
 
 
+function _draw_horizontal_axis!(ax::Axis, cairo_ctx::CairoContext, tk_lbs_height)
+    x0, y0 = ax.frame.x, ax.frame.y
+    label_height = getsize(ax.label, ax.font_size)[2]
+    xmin, xmax = ax.limits
+    is_top = ax.location == :top
+    baseline = is_top ? y0 + ax.frame.height : y0
+    text_row_y = is_top ? baseline - ax.tick_length - tk_lbs_height / 2 : baseline + ax.tick_length + tk_lbs_height / 2
+    tick_dy = is_top ? ax.tick_length : -ax.tick_length
+
+    for (x, label) in zip(ax.ticks, ax.tick_labels)
+        min(xmin, xmax) <= x <= max(xmin, xmax) || continue
+        x1 = x0 + ax.frame.width / (xmax - xmin) * (x - xmin)
+        move_to(cairo_ctx, x1, baseline)
+        rel_line_to(cairo_ctx, 0, tick_dy)
+        stroke(cairo_ctx)
+        draw_text(cairo_ctx, x1, text_row_y, label, halign="center", valign="center")
+    end
+
+    y = is_top ? y0 + label_height / 2 : y0 + ax.frame.height - label_height / 2
+    draw_text(cairo_ctx, x0 + ax.frame.width / 2, y, ax.label, halign="center", valign="center", angle=0)
+    isempty(ax.exponent_box.text) ||
+        draw_text(cairo_ctx, x0 + ax.frame.width, y, ax.exponent_box.text, halign="right", valign="center")
+end
+
+function _draw_vertical_axis!(ax::Axis, cairo_ctx::CairoContext, tk_lbs_width)
+    x0, y0 = ax.frame.x, ax.frame.y
+    label_height = getsize(ax.label, ax.font_size)[2]
+    ymin, ymax = ax.limits
+    is_left = ax.location == :left
+    halign = is_left ? "right" : "left"
+    tick_length = is_left ? ax.tick_length : -ax.tick_length
+    x1 = is_left ? x0 + ax.frame.width : x0
+    xtext = x1 - tick_length
+    exp_offset = max(tk_lbs_width, ax.exponent_width) / 2
+    xexp = is_left ? xtext - exp_offset : xtext + exp_offset
+
+    for (y, label) in zip(ax.ticks, ax.tick_labels)
+        min(ymin, ymax) <= y <= max(ymin, ymax) || continue
+        y1 = y0 + ax.frame.height / (ymax - ymin) * (ymax - y)
+        move_to(cairo_ctx, x1, y1); rel_line_to(cairo_ctx, tick_length, 0); stroke(cairo_ctx)
+        draw_text(cairo_ctx, xtext, y1 + ax.font_size / 2, label, halign=halign, valign="bottom")
+    end
+
+    if !isempty(ax.exponent_box.text)
+        yexp = y0 - 0.3 * ax.font_size - ax.exponent_height / 2
+        draw_text(cairo_ctx, xexp, yexp, ax.exponent_box.text, halign="center", valign="center")
+    end
+
+    offset = ax.tick_length + tk_lbs_width + ax.inner_sep + label_height / 2
+    x = is_left ? x0 + ax.frame.width - offset : x0 + offset
+    draw_text(cairo_ctx, x, y0 + ax.frame.height / 2, ax.label, halign="center", valign="center", angle=90)
+end
+
 function draw!(ax::Axis, ctx::RenderContext)
     cairo_ctx = ctx.cairo_ctx
-
     Cairo.save(cairo_ctx)
-    x0 = ax.frame.x
-    y0 = ax.frame.y
-
-    font = get_font(ax.font)
-    select_font_face(cairo_ctx, font, Cairo.FONT_SLANT_NORMAL, Cairo.FONT_WEIGHT_NORMAL )
+    select_font_face(cairo_ctx, get_font(ax.font), Cairo.FONT_SLANT_NORMAL, Cairo.FONT_WEIGHT_NORMAL)
     set_font_size(cairo_ctx, ax.font_size)
     reset_matrix!(ctx)
-
-    set_source_rgb(cairo_ctx, 0, 0, 0) # black
+    set_source_rgb(cairo_ctx, 0, 0, 0)
     set_line_width(cairo_ctx, 0.05 * ax.font_size * ctx.width_scale)
     tk_lbs_width, tk_lbs_height = _axis_tick_label_extent(ax)
 
-    if ax.direction==:horizontal
-        label_height = getsize(ax.label, ax.font_size)[2]
-        xmin, xmax = ax.limits
-        baseline = ax.location == :top ? y0 + ax.frame.height : y0
-        text_row_y = ax.location == :top ? baseline - ax.tick_length - tk_lbs_height / 2 : baseline + ax.tick_length + tk_lbs_height / 2
-
-        # draw tick labels
-        for (x,label) in zip(ax.ticks, ax.tick_labels)
-            min(xmin, xmax) <= x <=max(xmin, xmax) || continue
-            x1 = x0 + ax.frame.width/(xmax-xmin)*(x-xmin)
-
-            move_to(cairo_ctx, x1, baseline)
-            rel_line_to(cairo_ctx, 0, ax.location == :top ? ax.tick_length : -ax.tick_length)
-            stroke(cairo_ctx)
-            draw_text(cairo_ctx, x1, text_row_y, label, halign="center", valign="center")
-        end
-
-        x = x0 + ax.frame.width / 2
-        y = ax.location == :top ? y0 + label_height / 2 : y0 + ax.frame.height - label_height / 2
-        draw_text(cairo_ctx, x, y, ax.label, halign="center", valign="center", angle=0)
-
-        if !isempty(ax.exponent_box.text)
-            draw_text(cairo_ctx, x0 + ax.frame.width, y, ax.exponent_box.text, halign="right", valign="center")
-        end
-
-    else # :vertical ax
-        label_height = getsize(ax.label, ax.font_size)[2]
-        ymin, ymax = ax.limits
-
-        if ax.location==:left
-            halign="right"
-            tick_length = ax.tick_length
-            x1 = x0 + ax.frame.width
-            xtext = x1 - tick_length
-            xexp = x1 - tick_length - max(tk_lbs_width, ax.exponent_width) / 2
-        else
-            halign="left"
-            tick_length = -ax.tick_length
-            x1 = x0
-            xtext = x1 - tick_length
-            xexp = x1 - tick_length + max(tk_lbs_width, ax.exponent_width) / 2
-        end
-
-        # draw tick labels
-        for (y,label) in zip(ax.ticks, ax.tick_labels)
-            min(ymin, ymax) <= y <=max(ymin, ymax) || continue
-            y1 = y0 + ax.frame.height/(ymax-ymin)*(ymax-y)
-
-            move_to(cairo_ctx, x1, y1); rel_line_to(cairo_ctx, tick_length, 0); stroke(cairo_ctx)
-
-            draw_text(cairo_ctx, xtext, y1+ax.font_size/2, label, halign=halign, valign="bottom")
-        end
-
-        if !isempty(ax.exponent_box.text)
-            yexp = y0 - 0.3 * ax.font_size - ax.exponent_height / 2
-            draw_text(cairo_ctx, xexp, yexp, ax.exponent_box.text, halign="center", valign="center")
-        end
-
-        # draw label
-        if ax.location==:left
-            x = x0 + ax.frame.width - ax.tick_length - tk_lbs_width - ax.inner_sep - label_height/2
-        else
-            x = x0 + ax.tick_length + tk_lbs_width + ax.inner_sep + label_height/2
-        end
-        y = y0 + ax.frame.height/2
-
-        draw_text(cairo_ctx, x, y, ax.label, halign="center", valign="center", angle=90)
+    if ax.direction == :horizontal
+        _draw_horizontal_axis!(ax, cairo_ctx, tk_lbs_height)
+    else
+        _draw_vertical_axis!(ax, cairo_ctx, tk_lbs_width)
     end
-
     Cairo.restore(cairo_ctx)
 end

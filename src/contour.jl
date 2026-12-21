@@ -229,88 +229,31 @@ function _triangle_level_segment(triangle, level)
 end
 
 
-function _clip_polygon_lower(poly, lower)
+function _clip_polygon(poly, level, is_upper::Bool)
     isempty(poly) && return poly
+    eps = _clip_eps()
+    inside(p) = is_upper ? (p[3] <= level + eps) : (p[3] >= level - eps)
     output = Tuple{Float64,Float64,Float64}[]
     prev = poly[end]
-    prev_inside = prev[3] >= lower - _clip_eps()
+    prev_inside = inside(prev)
     for current in poly
-        current_inside = current[3] >= lower - _clip_eps()
+        current_inside = inside(current)
         if current_inside
-            if !prev_inside
-                push!(output, _interp_point(prev, current, lower))
-            end
+            prev_inside || push!(output, _interp_point(prev, current, level))
             push!(output, current)
         elseif prev_inside
-            push!(output, _interp_point(prev, current, lower))
+            push!(output, _interp_point(prev, current, level))
         end
         prev = current
         prev_inside = current_inside
     end
     return output
 end
-
-
-function _clip_polygon_upper(poly, upper)
-    isempty(poly) && return poly
-    output = Tuple{Float64,Float64,Float64}[]
-    prev = poly[end]
-    prev_inside = prev[3] <= upper + _clip_eps()
-    for current in poly
-        current_inside = current[3] <= upper + _clip_eps()
-        if current_inside
-            if !prev_inside
-                push!(output, _interp_point(prev, current, upper))
-            end
-            push!(output, current)
-        elseif prev_inside
-            push!(output, _interp_point(prev, current, upper))
-        end
-        prev = current
-        prev_inside = current_inside
-    end
-    return output
-end
-
 
 function _triangle_band_polygon(triangle, lower, upper)
-    clipped = _clip_polygon_lower(collect(triangle), lower)
-    clipped = _clip_polygon_upper(clipped, upper)
+    clipped = _clip_polygon(_clip_polygon(collect(triangle), lower, false), upper, true)
     length(clipped) < 3 && return nothing
-    points = [(point[1], point[2]) for point in clipped]
-    return points
-end
-
-
-function _raw_contour_fill_polygons(x::AbstractVector, y::AbstractVector, z::AbstractMatrix, levels::Vector{Float64})
-    fill_polygons = Vector{Tuple{Int,_ContourLoop}}()
-
-    nx = length(x)
-    ny = length(y)
-
-    for j in 1:(ny - 1)
-        for i in 1:(nx - 1)
-            z11 = z[j, i]
-            z21 = z[j, i + 1]
-            z22 = z[j + 1, i + 1]
-            z12 = z[j + 1, i]
-            all(isfinite, (z11, z21, z22, z12)) || continue
-
-            triangles = _cell_triangles(x[i], x[i + 1], y[j], y[j + 1], z11, z21, z22, z12)
-
-            for band_index in 1:(length(levels) - 1)
-                lower = levels[band_index]
-                upper = levels[band_index + 1]
-                for triangle in triangles
-                    polygon = _triangle_band_polygon(triangle, lower, upper)
-                    polygon === nothing && continue
-                    push!(fill_polygons, (band_index, polygon))
-                end
-            end
-        end
-    end
-
-    return fill_polygons
+    return [(point[1], point[2]) for point in clipped]
 end
 
 
@@ -520,40 +463,42 @@ function _cell_triangles(x1, x2, y1, y2, z11, z21, z22, z12)
 end
 
 
-function _contour_geometry(x::AbstractVector, y::AbstractVector, z::AbstractMatrix, levels::Vector{Float64}, filled::Bool, line_style::Symbol)
+function _contour_raw_geometry(x::AbstractVector, y::AbstractVector, z::AbstractMatrix, levels::Vector{Float64}, filled::Bool, line_enabled::Bool)
     line_segments = Tuple{Float64,NTuple{4,Float64}}[]
-    fill_bands = ContourBand[]
+    raw_fill_polygons = Vector{Tuple{Int,_ContourLoop}}()
+    (filled || line_enabled) || return line_segments, raw_fill_polygons
 
-    nx = length(x)
-    ny = length(y)
-    line_enabled = line_style != :none
+    nx, ny = length(x), length(y)
+    for j in 1:(ny - 1), i in 1:(nx - 1)
+        z11, z21, z22, z12 = z[j, i], z[j, i + 1], z[j + 1, i + 1], z[j + 1, i]
+        all(isfinite, (z11, z21, z22, z12)) || continue
 
-    if filled
-        raw_fill_polygons = _raw_contour_fill_polygons(x, y, z, levels)
-        fill_bands = _merge_contour_fill_polygons(raw_fill_polygons, levels)
-    end
-
-    for j in 1:(ny - 1)
-        for i in 1:(nx - 1)
-            z11 = z[j, i]
-            z21 = z[j, i + 1]
-            z22 = z[j + 1, i + 1]
-            z12 = z[j + 1, i]
-            all(isfinite, (z11, z21, z22, z12)) || continue
-
-            triangles = _cell_triangles(x[i], x[i + 1], y[j], y[j + 1], z11, z21, z22, z12)
-
-            if line_enabled
-                for level in levels
-                    for triangle in triangles
-                        segment = _triangle_level_segment(triangle, level)
-                        segment === nothing && continue
-                        push!(line_segments, (level, segment))
-                    end
+        triangles = _cell_triangles(x[i], x[i + 1], y[j], y[j + 1], z11, z21, z22, z12)
+        if filled
+            for band_index in 1:(length(levels) - 1)
+                lower, upper = levels[band_index], levels[band_index + 1]
+                for triangle in triangles
+                    polygon = _triangle_band_polygon(triangle, lower, upper)
+                    polygon === nothing || push!(raw_fill_polygons, (band_index, polygon))
                 end
+            end
+        end
+        if line_enabled
+            for level in levels, triangle in triangles
+                segment = _triangle_level_segment(triangle, level)
+                segment === nothing || push!(line_segments, (level, segment))
             end
         end
     end
 
+    return line_segments, raw_fill_polygons
+end
+
+_raw_contour_fill_polygons(x::AbstractVector, y::AbstractVector, z::AbstractMatrix, levels::Vector{Float64}) =
+    _contour_raw_geometry(x, y, z, levels, true, false)[2]
+
+function _contour_geometry(x::AbstractVector, y::AbstractVector, z::AbstractMatrix, levels::Vector{Float64}, filled::Bool, line_style::Symbol)
+    line_segments, raw_fill_polygons = _contour_raw_geometry(x, y, z, levels, filled, line_style != :none)
+    fill_bands = filled ? _merge_contour_fill_polygons(raw_fill_polygons, levels) : ContourBand[]
     return line_segments, fill_bands
 end

@@ -178,10 +178,11 @@ function _identifier_nodes(name::AbstractString)
     end
 end
 
-function _parse_single_quoted_text(s::AbstractString, i::Int)
+function _parse_quoted_text(s::AbstractString, i::Int, quote_char::Char)
+    (i > lastindex(s) || s[i] != quote_char) && return nothing, i
     text_start = _next(s, i)
     pos = text_start
-    while pos <= lastindex(s) && s[pos] != '\''
+    while pos <= lastindex(s) && s[pos] != quote_char
         pos = _next(s, pos)
     end
     pos > lastindex(s) && return nothing, i
@@ -195,17 +196,6 @@ end
         return _isletter(t[firstindex(t)])
     end
     return node isa TSScripts || node isa TSParenGroup || node isa TSGroup
-end
-
-function _parse_double_quoted_text(s::AbstractString, i::Int)
-    (i > lastindex(s) || s[i] != '"') && return nothing, i
-    text_start = _next(s, i)
-    pos = text_start
-    while pos <= lastindex(s) && s[pos] != '"'
-        pos = _next(s, pos)
-    end
-    pos > lastindex(s) && return nothing, i
-    return TSAtom(String(s[text_start:prevind(s, pos)]), false, false), _next(s, pos)
 end
 
 function _parse_script_arg(s::AbstractString, i::Int)
@@ -230,11 +220,11 @@ function _parse_script_arg(s::AbstractString, i::Int)
         number, j = _read_number(s, i)
         return TSAtom(number, false, false), j
     elseif c == '\''
-        atom, j = _parse_single_quoted_text(s, i)
+        atom, j = _parse_quoted_text(s, i, '\'')
         atom !== nothing && return atom, j
         return TSAtom("'", false, false), _next(s, i)
     elseif c == '"'
-        quoted, j = _parse_double_quoted_text(s, i)
+        quoted, j = _parse_quoted_text(s, i, '"')
         quoted !== nothing && return quoted, j
         return _atom_from_char(c, in_math=true), _next(s, i)
     else
@@ -306,44 +296,21 @@ function _parse_fraction_call(s::AbstractString, i::Int)
     return TSFraction(_parse_body(num_str), _parse_body(den_str)), _next(s, pos)
 end
 
-function _parse_sqrt_call(s::AbstractString, i::Int)
+function _parse_wrapped_call(f, s::AbstractString, i::Int)
     body_str, j = _find_paren_body(s, i)
     body_str === nothing && return nothing, i
-    return TSSqrt(_parse_body(body_str)), j
+    return f(_parse_body(body_str)), j
 end
+_parse_sqrt_call(s::AbstractString, i::Int) = _parse_wrapped_call(TSSqrt, s, i)
+_parse_macron_call(s::AbstractString, i::Int) = _parse_wrapped_call(TSOverbar, s, i)
 
-function _parse_macron_call(s::AbstractString, i::Int)
-    body_str, j = _find_paren_body(s, i)
-    body_str === nothing && return nothing, i
-    return TSOverbar(_parse_body(body_str)), j
-end
-
-function _set_bold(node::TypesetNode)::TypesetNode
-    if node isa TSAtom
-        a = node::TSAtom
-        return TSAtom(a.text, a.italic, true)
-    elseif node isa TSGroup
-        g = node::TSGroup
-        return TSGroup([_set_bold(it) for it in g.items])
-    elseif node isa TSParenGroup
-        g = node::TSParenGroup
-        return TSParenGroup([_set_bold(it) for it in g.items])
-    elseif node isa TSScripts
-        s = node::TSScripts
-        sub = s.sub === nothing ? nothing : _set_bold(s.sub)
-        sup = s.sup === nothing ? nothing : _set_bold(s.sup)
-        return TSScripts(_set_bold(s.base), sub, sup)
-    elseif node isa TSSqrt
-        sq = node::TSSqrt
-        return TSSqrt(_set_bold(sq.body))
-    elseif node isa TSOverbar
-        ob = node::TSOverbar
-        return TSOverbar(_set_bold(ob.body))
-    else
-        f = node::TSFraction
-        return TSFraction(_set_bold(f.num), _set_bold(f.den))
-    end
-end
+_set_bold(a::TSAtom)::TypesetNode = TSAtom(a.text, a.italic, true)
+_set_bold(g::TSGroup)::TypesetNode = TSGroup([_set_bold(it) for it in g.items])
+_set_bold(g::TSParenGroup)::TypesetNode = TSParenGroup([_set_bold(it) for it in g.items])
+_set_bold(s::TSScripts)::TypesetNode = TSScripts(_set_bold(s.base), s.sub === nothing ? nothing : _set_bold(s.sub), s.sup === nothing ? nothing : _set_bold(s.sup))
+_set_bold(sq::TSSqrt)::TypesetNode = TSSqrt(_set_bold(sq.body))
+_set_bold(ob::TSOverbar)::TypesetNode = TSOverbar(_set_bold(ob.body))
+_set_bold(f::TSFraction)::TypesetNode = TSFraction(_set_bold(f.num), _set_bold(f.den))
 
 function _parse_bold_call(s::AbstractString, i::Int)
     body_str, j = _find_paren_body(s, i)
@@ -448,7 +415,7 @@ function _parse_math_seq(s::AbstractString, i::Int; stopchars::Set{Char}=Set{Cha
                 _bind_script!(nodes, '^', TSAtom("′", false, false))
                 i = _next(s, i)
             else
-                atom, j = _parse_single_quoted_text(s, i)
+                atom, j = _parse_quoted_text(s, i, '\'')
                 if atom !== nothing
                     push!(nodes, atom)
                     i = j
@@ -458,7 +425,7 @@ function _parse_math_seq(s::AbstractString, i::Int; stopchars::Set{Char}=Set{Cha
                 end
             end
         elseif c == '"'
-            quoted, j = _parse_double_quoted_text(s, i)
+            quoted, j = _parse_quoted_text(s, i, '"')
             if quoted !== nothing
                 push!(nodes, quoted)
                 i = j
@@ -551,62 +518,41 @@ end
     set_font_size(cc, fontsize)
 end
 
-function _measure_text(cc::CairoContext, font::String, text::String, fontsize::Float64, italic::Bool, bold::Bool=false)
-    if isempty(text)
-        return 0.0, 0.0, 0.0, 0.0
-    end
-
+function _text_extents(cc::CairoContext, font::String, text::String, fontsize::Float64, italic::Bool, bold::Bool=false)
     Cairo.save(cc)
     _set_font_face!(cc, font, italic, bold, fontsize)
     te = text_extents(cc, text)
     Cairo.restore(cc)
+    return te
+end
 
+function _measure_text(cc::CairoContext, font::String, text::String, fontsize::Float64, italic::Bool, bold::Bool=false)
+    isempty(text) && return 0.0, 0.0, 0.0, 0.0
+    te = _text_extents(cc, font, text, fontsize, italic, bold)
     width = max(te[5], te[3])
     # Use glyph bearings instead of fixed font fractions so vertical spacing is responsive.
     ascent = max(-te[2], 0.55 * fontsize)
     descent = max(te[4] + te[2], 0.12 * fontsize)
-    height = max(te[4], ascent + descent)
-    return width, height, ascent, descent
+    return width, max(te[4], ascent + descent), ascent, descent
 end
 
 function _atom_ink_right(cc::CairoContext, font::String, atom::TSAtom, fontsize::Float64)
     isempty(atom.text) && return 0.0
-
-    Cairo.save(cc)
-    _set_font_face!(cc, font, atom.italic, atom.bold, fontsize)
-    te = text_extents(cc, atom.text)
-    Cairo.restore(cc)
-
-    # Right edge of painted glyphs relative to origin.
+    te = _text_extents(cc, font, atom.text, fontsize, atom.italic, atom.bold)
     return max(te[1] + te[3], 0.0)
 end
 
 function _atom_left_pad(cc::CairoContext, font::String, atom::TSAtom, fontsize::Float64)
     isempty(atom.text) && return 0.0
-
-    Cairo.save(cc)
-    _set_font_face!(cc, font, atom.italic, atom.bold, fontsize)
-    te = text_extents(cc, atom.text)
-    Cairo.restore(cc)
-
-    # Negative left bearing overlaps the previous glyph; add padding to compensate.
+    te = _text_extents(cc, font, atom.text, fontsize, atom.italic, atom.bold)
     return max(-te[1], 0.0)
 end
 
-function _node_left_pad(cc::CairoContext, font::String, node::TypesetNode, fontsize::Float64)
-    if node isa TSAtom
-        return _atom_left_pad(cc, font, node::TSAtom, fontsize)
-    elseif node isa TSScripts
-        return _node_left_pad(cc, font, (node::TSScripts).base, fontsize)
-    elseif node isa TSGroup
-        items = (node::TSGroup).items
-        return isempty(items) ? 0.0 : _node_left_pad(cc, font, items[1], fontsize)
-    elseif node isa TSParenGroup
-        items = (node::TSParenGroup).items
-        return isempty(items) ? 0.0 : _node_left_pad(cc, font, items[1], fontsize)
-    end
-    return 0.0
-end
+_node_left_pad(cc::CairoContext, font::String, node::TypesetNode, fontsize::Float64) = 0.0
+_node_left_pad(cc::CairoContext, font::String, node::TSAtom, fontsize::Float64) = _atom_left_pad(cc, font, node, fontsize)
+_node_left_pad(cc::CairoContext, font::String, node::TSScripts, fontsize::Float64) = _node_left_pad(cc, font, node.base, fontsize)
+_node_left_pad(cc::CairoContext, font::String, node::Union{TSGroup,TSParenGroup}, fontsize::Float64) =
+    isempty(node.items) ? 0.0 : _node_left_pad(cc, font, node.items[1], fontsize)
 
 function _node_width(cc::CairoContext, node::TypesetNode, font::String, fontsize::Float64)
     if node isa TSAtom

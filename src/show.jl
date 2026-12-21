@@ -1,63 +1,38 @@
 # This file is part of the QuickCharts.jl package. It is licensed under the MIT License.
 
-function _show_quoted(io::IO, value::AbstractString)
-    return show(io, String(value))
+_show_quoted(io::IO, value::AbstractString) = show(io, String(value))
+
+function _show_series_label(io::IO, series::DataSeries)
+    isempty(series.label) && return
+    print(io, ", label=")
+    _show_quoted(io, series.label)
 end
 
 function Base.show(io::IO, series::LineSeries)
-    print(io, "LineSeries(")
-    print(io, "n=", length(series.X))
-    if !isempty(series.label)
-        print(io, ", label=")
-        _show_quoted(io, series.label)
-    end
-    print(io, ", style=")
-    show(io, series.line_style)
-    print(io, ", mark=")
-    show(io, series.mark)
-    print(io, ", order=", series.order)
-    print(io, ")")
-    return nothing
+    print(io, "LineSeries(n=", length(series.X))
+    _show_series_label(io, series)
+    print(io, ", style="); show(io, series.line_style)
+    print(io, ", mark="); show(io, series.mark)
+    print(io, ", order=", series.order, ")")
 end
 
 function Base.show(io::IO, series::BarSeries)
-    print(io, "BarSeries(")
-    print(io, "n=", length(series.X))
-    if !isempty(series.label)
-        print(io, ", label=")
-        _show_quoted(io, series.label)
-    end
-    print(io, ", line_width=", series.line_width)
-    print(io, ", order=", series.order)
-    print(io, ")")
-    return nothing
+    print(io, "BarSeries(n=", length(series.X))
+    _show_series_label(io, series)
+    print(io, ", line_width=", series.line_width, ", order=", series.order, ")")
 end
 
 function Base.show(io::IO, series::QuiverSeries)
-    print(io, "QuiverSeries(")
-    print(io, "n=", length(series.X))
-    if !isempty(series.label)
-        print(io, ", label=")
-        _show_quoted(io, series.label)
-    end
-    print(io, ", order=", series.order)
-    print(io, ")")
-    return nothing
+    print(io, "QuiverSeries(n=", length(series.X))
+    _show_series_label(io, series)
+    print(io, ", order=", series.order, ")")
 end
 
 function Base.show(io::IO, series::ContourSeries)
-    print(io, "ContourSeries(")
-    print(io, "mode=")
-    show(io, series.filled ? :filled : :line)
-    print(io, ", size=", length(series.y), "x", length(series.x))
-    print(io, ", levels=", length(series.levels))
-    if !isempty(series.label)
-        print(io, ", label=")
-        _show_quoted(io, series.label)
-    end
-    print(io, ", order=", series.order)
-    print(io, ")")
-    return nothing
+    print(io, "ContourSeries(mode="); show(io, series.filled ? :filled : :line)
+    print(io, ", size=", length(series.y), "x", length(series.x), ", levels=", length(series.levels))
+    _show_series_label(io, series)
+    print(io, ", order=", series.order, ")")
 end
 
 Base.show(io::IO, ::MIME"text/plain", series::DataSeries) = show(io, series)

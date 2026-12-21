@@ -117,12 +117,17 @@ function getsize(cc::CairoContext, str::AbstractString, fontsize::Float64)
     return layout.width, layout.height
 end
 
-function getsize(str::AbstractString, fontsize::Float64)
+function _measurement_context(font::AbstractString, fontsize::Real; disable_hint_metrics::Bool=false)
     surf = CairoImageSurface(4, 4, Cairo.FORMAT_ARGB32)
     cc = CairoContext(surf)
-    select_font_face(cc, resolve_font_family("serif"), Cairo.FONT_SLANT_NORMAL, Cairo.FONT_WEIGHT_NORMAL)
+    disable_hint_metrics && _disable_font_hint_metrics!(cc)
+    select_font_face(cc, resolve_font_family(font), Cairo.FONT_SLANT_NORMAL, Cairo.FONT_WEIGHT_NORMAL)
     set_font_size(cc, fontsize)
-    return getsize(cc, str, fontsize)
+    return cc
+end
+
+function getsize(str::AbstractString, fontsize::Float64)
+    return getsize(_measurement_context("serif", fontsize), str, fontsize)
 end
 
 function draw_text(cc::CairoContext, x, y, str::AbstractString; halign="center", valign="center", angle=0)

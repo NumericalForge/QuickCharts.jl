@@ -1,7 +1,5 @@
 # This file is part of the QuickCharts.jl package. It is licensed under the MIT License.
 
-export Color, lighten, darken, gray
-
 _rgb255(r::Integer, g::Integer, b::Integer) = (r/255, g/255, b/255)
 
 const _browser_colors_dict = Dict(
@@ -192,8 +190,6 @@ const _accepted_color_symbols = let symbols = Symbol[
     unique!(symbols)
     sort!(symbols; by=String)
 end
-
-const _colors_list = collect(keys(_colors_dict))
 
 
 """

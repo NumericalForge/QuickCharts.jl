@@ -127,20 +127,12 @@ function add_chart(grid::ChartGrid, child::Figure, pos::Tuple{Int,Int})
 end
 
 
-function _measure_grid_title(grid::ChartGrid)
-    surf = CairoImageSurface(4, 4, Cairo.FORMAT_ARGB32)
-    cc = CairoContext(surf)
-    select_font_face(cc, get_font(grid.font), Cairo.FONT_SLANT_NORMAL, Cairo.FONT_WEIGHT_NORMAL)
-    set_font_size(cc, grid.font_size)
-    return _measure_text_box(grid.title_box, cc, grid.font_size)
-end
+_measure_grid_title(grid::ChartGrid) =
+    _measure_text_box(grid.title_box, _measurement_context(grid.font, grid.font_size), grid.font_size)
 
 
 function _measure_grid_headers(grid::ChartGrid)
-    surf = CairoImageSurface(4, 4, Cairo.FORMAT_ARGB32)
-    cc = CairoContext(surf)
-    select_font_face(cc, get_font(grid.font), Cairo.FONT_SLANT_NORMAL, Cairo.FONT_WEIGHT_NORMAL)
-    set_font_size(cc, grid.font_size)
+    cc = _measurement_context(grid.font, grid.font_size)
 
     ncol_headers = min(length(grid.column_header_boxes), grid.ncols)
     nrow_headers = min(length(grid.row_header_boxes), grid.nrows)
@@ -308,14 +300,7 @@ function configure!(grid::ChartGrid)
 end
 
 
-function _set_grid_frame!(child::Chart, frame::Frame)
-    child.width = frame.width
-    child.height = frame.height
-    child.figure_frame = Frame(frame.x, frame.y, frame.width, frame.height)
-end
-
-
-function _set_grid_frame!(child::ChartGrid, frame::Frame)
+function _set_grid_frame!(child::Union{Chart,ChartGrid}, frame::Frame)
     child.width = frame.width
     child.height = frame.height
     child.figure_frame = Frame(frame.x, frame.y, frame.width, frame.height)
